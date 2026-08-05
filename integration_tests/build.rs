@@ -34,6 +34,7 @@ fn main() -> DynResult<()> {
     // This is something that jsonschema should explicitly develop support for.
     "LoadedSources",
     "Scopes",
+    "Locations",
   ]
   .iter()
   .map(|s| s.to_string())

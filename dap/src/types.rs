@@ -42,6 +42,7 @@ pub enum ColumnDescriptorType {
   String,
   Number,
   Boolean,
+  #[serde(rename = "unixTimestampUTC")]
   UnixTimestampUTC,
 }
 
@@ -62,6 +63,7 @@ pub struct ColumnDescriptor {
   pub column_descriptor_type: Option<ColumnDescriptorType>,
   /// Width of this column in characters (hint only).
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub width: Option<i64>,
 }
 
@@ -216,6 +218,65 @@ pub struct Capabilities {
   /// `stepBack`).
   #[serde(skip_serializing_if = "Option::is_none")]
   pub supports_single_thread_execution_requests: Option<bool>,
+  /// The debug adapter supports the `asAddress` and `bytes` fields in the
+  /// `dataBreakpointInfo` request.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub supports_data_breakpoint_bytes: Option<bool>,
+  /// Modes of breakpoints supported by the debug adapter, such as 'hardware' or
+  /// 'software'. If present, the client may allow the user to select a mode and
+  /// include it in its `setBreakpoints` request.
+  ///
+  /// Clients may present the first applicable mode in this array as the
+  /// 'default' mode in gestures that set breakpoints.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub breakpoint_modes: Option<Vec<BreakpointMode>>,
+  /// The debug adapter supports ANSI escape sequences in styling of
+  /// `OutputEvent.output` and `Variable.value` fields.
+  #[serde(
+    rename = "supportsANSIStyling",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub supports_ansi_styling: Option<bool>,
+}
+
+/// Describes one or more type of breakpoint a `BreakpointMode` applies to. This is
+/// a non-exhaustive enumeration and may expand as future breakpoint types are added.
+///
+/// Specification: [BreakpointModeApplicability](https://microsoft.github.io/debug-adapter-protocol/specification#Types_BreakpointModeApplicability)
+#[derive(Deserialize, Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "integration_testing", derive(Dummy))]
+pub enum BreakpointModeApplicability {
+  /// In `SourceBreakpoint`s
+  Source,
+  /// In exception breakpoints applied in the `ExceptionFilterOptions`
+  Exception,
+  /// In data breakpoints requested in the `DataBreakpointInfo` request
+  Data,
+  /// In `InstructionBreakpoint`s
+  Instruction,
+  #[serde(untagged)]
+  String(String),
+}
+
+/// A `BreakpointMode` is provided as a option when setting breakpoints on sources or instructions.
+///
+/// Specification: [BreakpointMode](https://microsoft.github.io/debug-adapter-protocol/specification#Types_BreakpointMode)
+#[derive(Deserialize, Serialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "integration_testing", derive(Dummy))]
+pub struct BreakpointMode {
+  /// The internal ID of the mode. This value is passed to the `setBreakpoints`
+  /// request.
+  pub mode: String,
+  /// The name of the breakpoint mode. This is shown in the UI.
+  pub label: String,
+  /// A help text providing additional information about the breakpoint mode.
+  /// This string is typically shown as a hover and can be translated.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub description: Option<String>,
+  /// Describes one or more type of breakpoint this mode applies to.
+  pub applies_to: Vec<BreakpointModeApplicability>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
@@ -262,6 +323,7 @@ pub struct Source {
   /// to persist a source.
   /// The value should be less than or equal to 2147483647 (2^31-1).
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub source_reference: Option<i32>,
   /// A hint for how to present the source in the UI.
   /// A value of `deemphasize` can be used to indicate that the source is not
@@ -292,11 +354,13 @@ pub struct Source {
 #[cfg_attr(feature = "integration_testing", derive(Dummy))]
 pub struct SourceBreakpoint {
   /// The source line of the breakpoint or logpoint.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub line: i64,
   /// Start position within source line of the breakpoint or logpoint. It is
   /// measured in UTF-16 code units and the client capability `columnsStartAt1`
   /// determines whether it is 0- or 1-based.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub column: Option<i64>,
   /// The expression for conditional breakpoints.
   /// It is only honored by a debug adapter if the corresponding capability
@@ -314,8 +378,29 @@ pub struct SourceBreakpoint {
   /// but log the message instead. Expressions within `{}` are interpolated.
   /// The attribute is only honored by a debug adapter if the corresponding
   /// capability `supportsLogPoints` is true.
+  /// If either `hitCondition` or `condition` is specified, then the message
+  /// should only be logged if those conditions are met.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub log_message: Option<String>,
+  /// The mode of this breakpoint. If defined, this must be one of the
+  /// `breakpointModes` the debug adapter advertised in its `Capabilities`.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub mode: Option<String>,
+}
+
+/// A machine-readable explanation of why a breakpoint may not be verified.
+///
+/// Specification: [Breakpoint](https://microsoft.github.io/debug-adapter-protocol/specification#Types_Breakpoint)
+#[derive(Deserialize, Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "integration_testing", derive(Dummy))]
+pub enum BreakpointReason {
+  /// Indicates a breakpoint might be verified in the future, but the adapter
+  /// cannot verify it in the current state.
+  Pending,
+  /// Indicates a breakpoint was not able to be verified, and the adapter does
+  /// not believe it can be verified without intervention.
+  Failed,
 }
 
 /// Information about a breakpoint created in setBreakpoints, setFunctionBreakpoints,
@@ -327,6 +412,7 @@ pub struct Breakpoint {
   /// The identifier for the breakpoint. It is needed if breakpoint events are
   /// used to update or remove breakpoints.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub id: Option<i64>,
   /// If true, the breakpoint could be set (but not necessarily at the desired
   /// location).
@@ -341,14 +427,17 @@ pub struct Breakpoint {
   pub source: Option<Source>,
   /// The start line of the actual range covered by the breakpoint.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub line: Option<i64>,
   /// Start position of the source range covered by the breakpoint. It is
   /// measured in UTF-16 code units and the client capability `columnsStartAt1`
   /// determines whether it is 0- or 1-based.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub column: Option<i64>,
   /// The end line of the actual range covered by the breakpoint.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_line: Option<i64>,
   /// End position of the source range covered by the breakpoint. It is measured
   /// in UTF-16 code units and the client capability `columnsStartAt1` determines
@@ -356,6 +445,7 @@ pub struct Breakpoint {
   /// If no end line is given, then the end column is assumed to be in the start
   /// line.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_column: Option<i64>,
   /// A memory reference to where the breakpoint is set.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -363,7 +453,13 @@ pub struct Breakpoint {
   /// The offset from the instruction reference.
   /// This can be negative.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub offset: Option<i64>,
+  /// A machine-readable explanation of why a breakpoint may not be verified. If
+  /// a breakpoint is verified or a specific reason is not known, the adapter
+  /// should omit this property.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub reason: Option<BreakpointReason>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -399,6 +495,10 @@ pub struct ExceptionFilterOptions {
   /// true.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub condition: Option<String>,
+  /// The mode of this exception breakpoint. If defined, this must be one of the
+  /// `breakpointModes` the debug adapter advertised in its `Capabilities`.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub mode: Option<String>,
 }
 
 /// This enumeration defines all possible conditions when a thrown exception should result in a
@@ -613,9 +713,12 @@ pub enum StoppedEventReason {
   Pause,
   Entry,
   Goto,
-  Function,
-  Data,
-  Instruction,
+  #[serde(rename = "function breakpoint")]
+  FunctionBreakpoint,
+  #[serde(rename = "data breakpoint")]
+  DataBreakpoint,
+  #[serde(rename = "instruction breakpoint")]
+  InstructionBreakpoint,
   #[serde(untagged)]
   String(String),
 }
@@ -728,9 +831,10 @@ pub struct InstructionBreakpoint {
   /// `EvaluateResponse`, `Variable`, `StackFrame`, `GotoTarget`, or
   /// `Breakpoint`.
   pub instruction_reference: String,
-  /// The offset from the instruction reference.
+  /// The offset from the instruction reference in bytes.
   /// This can be negative.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub offset: Option<i64>,
   /// An expression for conditional breakpoints.
   /// It is only honored by a debug adapter if the corresponding capability
@@ -743,6 +847,10 @@ pub struct InstructionBreakpoint {
   /// capability `supportsHitConditionalBreakpoints` is true.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub hit_condition: Option<String>,
+  /// The mode of this breakpoint. If defined, this must be one of the
+  /// `breakpointModes` the debug adapter advertised in its `Capabilities`.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub mode: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -761,19 +869,23 @@ pub enum VariablesArgumentsFilter {
 #[cfg_attr(feature = "integration_testing", derive(Dummy))]
 pub struct BreakpointLocation {
   /// Start line of breakpoint location.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub line: i64,
   /// The start position of a breakpoint location. Position is measured in UTF-16
   /// code units and the client capability `columnsStartAt1` determines whether
   /// it is 0- or 1-based.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub column: Option<i64>,
   /// The end line of breakpoint location if the location covers a range.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_line: Option<i64>,
   /// The end position of a breakpoint location (if the location covers a range).
   /// Position is measured in UTF-16 code units and the client capability
   /// `columnsStartAt1` determines whether it is 0- or 1-based.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_column: Option<i64>,
 }
 
@@ -803,6 +915,7 @@ pub enum CompletionItemType {
   Color,
   File,
   Reference,
+  #[serde(rename = "customcolor")]
   CustomColor,
 }
 
@@ -839,23 +952,27 @@ pub struct CompletionItem {
   /// 0- or 1-based. If the start position is omitted the text is added at the
   /// location specified by the `column` attribute of the `completions` request.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub start: Option<i64>,
   /// Length determines how many characters are overwritten by the completion
   /// text and it is measured in UTF-16 code units. If missing the value 0 is
   /// assumed which results in the completion text being inserted.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub length: Option<i64>,
   /// Determines the start of the new selection after the text has been inserted
   /// (or replaced). `selectionStart` is measured in UTF-16 code units and must
   /// be in the range 0 and length of the completion text. If omitted the
   /// selection starts at the end of the completion text.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub selection_start: Option<i64>,
   /// Determines the length of the new selection after the text has been inserted
   /// (or replaced) and it is measured in UTF-16 code units. The selection can
   /// not extend beyond the bounds of the completion text. If omitted the length
   /// is assumed to be 0.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub selection_length: Option<i64>,
 }
 
@@ -889,16 +1006,38 @@ pub struct DisassembledInstruction {
   /// The line within the source location that corresponds to this instruction,
   /// if any.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub line: Option<i64>,
   /// The column within the line that corresponds to this instruction, if any.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub column: Option<i64>,
   /// The end line of the range that corresponds to this instruction, if any.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_line: Option<i64>,
   /// The end column of the range that corresponds to this instruction, if any.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_column: Option<i64>,
+  /// A hint for how to present the instruction in the UI.
+  ///
+  /// A value of `invalid` may be used to indicate this instruction is 'filler'
+  /// and cannot be reached by the program. For example, unreadable memory
+  /// addresses may be presented is 'invalid.'
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub presentation_hint: Option<DisassembledInstructionPresentationHint>,
+}
+
+/// A hint for how to present an instruction in the UI.
+///
+/// Specification: [DisassembledInstruction](https://microsoft.github.io/debug-adapter-protocol/specification#Types_DisassembledInstruction)
+#[derive(Deserialize, Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "integration_testing", derive(Dummy))]
+pub enum DisassembledInstructionPresentationHint {
+  Normal,
+  Invalid,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -1072,19 +1211,24 @@ pub struct ExceptionDetails {
 #[cfg_attr(feature = "integration_testing", derive(Dummy))]
 pub struct GotoTarget {
   /// Unique identifier for a goto target. This is used in the `goto` request.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub id: i64,
   /// The name of the goto target (shown in the UI).
   pub label: String,
   /// The line of the goto target.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub line: i64,
   /// The column of the goto target.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub column: Option<i64>,
   /// The end line of the range covered by the goto target.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_line: Option<i64>,
   /// The end column of the range covered by the goto target.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_column: Option<i64>,
   /// A memory reference for the instruction pointer value represented by this
   /// target.
@@ -1107,6 +1251,8 @@ pub enum ScopePresentationhint {
   /// Scope contains registers. Only a single `registers` scope
   /// should be returned from a `scopes` request.
   Registers,
+  /// Scope contains one or more return values.
+  ReturnValue,
   #[serde(untagged)]
   String(String),
 }
@@ -1136,16 +1282,19 @@ pub struct Scope {
   /// `variablesReference` to the `variables` request as long as execution
   /// remains suspended. See [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
   /// in the Overview section of the specification for details.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub variables_reference: i64,
   /// The i64 of named variables in this scope.
   /// The client can use this information to present the variables in a paged UI
   /// and fetch them in chunks.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub named_variables: Option<i64>,
   /// The i64 of indexed variables in this scope.
   /// The client can use this information to present the variables in a paged UI
   /// and fetch them in chunks.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub indexed_variables: Option<i64>,
   /// If true, the i64 of variables in this scope is large or expensive to
   /// retrieve.
@@ -1155,19 +1304,23 @@ pub struct Scope {
   pub source: Option<Source>,
   /// The start line of the range covered by this scope.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub line: Option<i64>,
   /// Start position of the range covered by the scope. It is measured in UTF-16
   /// code units and the client capability `columnsStartAt1` determines whether
   /// it is 0- or 1-based.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub column: Option<i64>,
   /// The end line of the range covered by this scope.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_line: Option<i64>,
   /// End position of the range covered by the scope. It is measured in UTF-16
   /// code units and the client capability `columnsStartAt1` determines whether
   /// it is 0- or 1-based.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_column: Option<i64>,
 }
 
@@ -1198,6 +1351,7 @@ pub struct StackFrame {
   /// An identifier for the stack frame. It must be unique across all threads.
   /// This id can be used to retrieve the scopes of the frame with the `scopes`
   /// request or to restart the execution of a stackframe.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub id: i64,
   /// The name of the stack frame, typically a method name.
   pub name: String,
@@ -1206,19 +1360,23 @@ pub struct StackFrame {
   pub source: Option<Source>,
   /// The line within the source of the frame. If the source attribute is missing
   /// or doesn't exist, `line` is 0 and should be ignored by the client.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub line: i64,
   /// Start position of the range covered by the stack frame. It is measured in
   /// UTF-16 code units and the client capability `columnsStartAt1` determines
   /// whether it is 0- or 1-based. If attribute `source` is missing or doesn't
   /// exist, `column` is 0 and should be ignored by the client.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub column: i64,
   /// The end line of the range covered by the stack frame.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_line: Option<i64>,
   /// End position of the range covered by the stack frame. It is measured in
   /// UTF-16 code units and the client capability `columnsStartAt1` determines
   /// whether it is 0- or 1-based.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub end_column: Option<i64>,
   /// Indicates whether this frame can be restarted with the `restart` request.
   /// Clients should only use this if the debug adapter supports the `restart`
@@ -1248,6 +1406,7 @@ pub struct StackFrame {
 #[cfg_attr(feature = "integration_testing", derive(Dummy))]
 pub struct Thread {
   /// Unique identifier for the thread.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub id: i64,
   /// The name of the thread.
   pub name: String,
@@ -1300,16 +1459,19 @@ pub struct Variable {
   /// can be retrieved by passing `variablesReference` to the `variables` request
   /// as long as execution remains suspended. See [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
   /// in the Overview section of the specification for details.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub variables_reference: i64,
   /// The i64 of named child variables.
   /// The client can use this information to present the children in a paged UI
   /// and fetch them in chunks.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub named_variables: Option<i64>,
   /// The i64 of indexed child variables.
   /// The client can use this information to present the children in a paged UI
   /// and fetch them in chunks.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub indexed_variables: Option<i64>,
   /// The memory reference for the variable if the variable represents executable
   /// code, such as a function pointer.
@@ -1317,6 +1479,63 @@ pub struct Variable {
   /// `supportsMemoryReferences` is true.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub memory_reference: Option<String>,
+  /// A reference that allows the client to request the location where the
+  /// variable is declared. This should be present only if the adapter is likely
+  /// to be able to resolve the location.
+  ///
+  /// This reference shares the same lifetime as the `variablesReference`. See
+  /// [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
+  /// in the Overview section of the specification for details.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub declaration_location_reference: Option<i64>,
+  /// A reference that allows the client to request the location where the
+  /// variable's value is declared. For example, if the variable contains a
+  /// function pointer, the adapter may be able to look up the function's
+  /// location. This should be present only if the adapter is likely to be able
+  /// to resolve the location.
+  ///
+  /// This reference shares the same lifetime as the `variablesReference`. See
+  /// [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
+  /// in the Overview section of the specification for details.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub value_location_reference: Option<i64>,
+}
+
+/// A `StepInTarget` can be used in the `stepIn` request and determines into which single target
+/// the `stepIn` request should step.
+///
+/// Specification: [StepInTarget](https://microsoft.github.io/debug-adapter-protocol/specification#Types_StepInTarget)
+#[derive(Deserialize, Serialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "integration_testing", derive(Dummy))]
+pub struct StepInTarget {
+  /// Unique identifier for a step-in target.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub id: i64,
+  /// The name of the step-in target (shown in the UI).
+  pub label: String,
+  /// The line of the step-in target.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub line: Option<i64>,
+  /// Start position of the range covered by the step in target. It is measured
+  /// in UTF-16 code units and the client capability `columnsStartAt1`
+  /// determines whether it is 0- or 1-based.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub column: Option<i64>,
+  /// The end line of the range covered by the step-in target.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub end_line: Option<i64>,
+  /// End position of the range covered by the step in target. It is measured in
+  /// UTF-16 code units and the client capability `columnsStartAt1` determines
+  /// whether it is 0- or 1-based.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub end_column: Option<i64>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -1335,6 +1554,18 @@ pub enum StartDebuggingRequestKind {
   Attach,
 }
 
+/// Hints whether output of the child sessions should be presented separately or merged with that
+/// of the parent session's.
+///
+/// Specification: [StartDebugging](https://microsoft.github.io/debug-adapter-protocol/specification#Reverse_Requests_StartDebugging)
+#[derive(Deserialize, Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "integration_testing", derive(Dummy))]
+pub enum StartDebuggingOutputPresentation {
+  Separate,
+  MergeWithParent,
+}
+
 /// A structured message object. Used to return errors from requests.
 ///
 /// Specification: [Message](https://microsoft.github.io/debug-adapter-protocol/specification#Types_Message)
@@ -1348,6 +1579,7 @@ pub struct Message {
   /// requirement that every user visible error message needs a corresponding
   /// error i64, so that users or customer support can find information about
   /// the specific error more easily.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub id: i64,
   /// A format String for the message. Embedded variables have the form `{name}`.
   /// If variable name starts with an underscore character, the variable does not

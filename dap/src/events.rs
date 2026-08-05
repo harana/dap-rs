@@ -164,6 +164,15 @@ pub struct OutputEventBody {
   /// Additional data to report. For the `telemetry` category the data is sent
   /// to telemetry, for the other categories the data is shown in JSON format.
   pub data: Option<Value>,
+  /// A reference that allows the client to request the location where the new
+  /// value is declared. For example, if the logged value is function pointer,
+  /// the adapter may be able to look up the function's location. This should be
+  /// present only if the adapter is likely to be able to resolve the location.
+  ///
+  /// This reference shares the same lifetime as the `variablesReference`. See
+  /// [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
+  /// in the Overview section of the specification for details.
+  pub location_reference: Option<i64>,
 }
 
 //// Arguments for an Process event.

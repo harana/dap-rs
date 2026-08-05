@@ -66,6 +66,11 @@ pub struct InitializeArguments {
   pub supports_args_can_be_interpreted_by_shell: Option<bool>,
   /// Client supports the `startDebugging` request.
   pub supports_start_debugging_request: Option<bool>,
+  /// The client will interpret ANSI escape sequences in the display of
+  /// `OutputEvent.output` and `Variable.value` fields when
+  /// `Capabilities.supportsANSIStyling` is also enabled.
+  #[serde(rename = "supportsANSIStyling")]
+  pub supports_ansi_styling: Option<bool>,
 }
 
 //// Arguments for an SetBreakpoints request.
@@ -265,6 +270,32 @@ pub struct DataBreakpointInfoArguments {
   /// If not specified, the expression is evaluated in the global scope. When
   /// `variablesReference` is specified, this property has no effect.
   pub frame_id: Option<i64>,
+  /// If specified, a debug adapter should return information for the range of
+  /// memory extending `bytes` number of bytes from the address or variable
+  /// specified by `name`. Breakpoints set using the resulting data ID should
+  /// pause on data access anywhere within that range.
+  ///
+  /// Clients may set this property only if the `supportsDataBreakpointBytes`
+  /// capability is true.
+  pub bytes: Option<i64>,
+  /// If `true`, the `name` is a memory address and the debugger should interpret
+  /// it as a decimal value, or hex value if it is prefixed with `0x`.
+  ///
+  /// Clients may set this property only if the `supportsDataBreakpointBytes`
+  /// capability is true.
+  pub as_address: Option<bool>,
+  /// The mode of the desired breakpoint. If defined, this must be one of the
+  /// `breakpointModes` the debug adapter advertised in its `Capabilities`.
+  pub mode: Option<String>,
+}
+
+/// Arguments for a Locations request.
+#[cfg_attr(feature = "client", derive(Serialize))]
+#[derive(Deserialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationsArguments {
+  /// Location reference to resolve.
+  pub location_reference: i64,
 }
 
 //// Arguments for a Disassemble request.
@@ -324,6 +355,19 @@ pub struct EvaluateArguments {
   /// Evaluate the expression in the scope of this stack frame. If not specified,
   /// the expression is evaluated in the global scope.
   pub frame_id: Option<i64>,
+  /// The contextual line where the expression should be evaluated. In the
+  /// 'hover' context, this should be set to the start of the expression being
+  /// hovered.
+  pub line: Option<i64>,
+  /// The contextual column where the expression should be evaluated. This may
+  /// be provided if `line` is also provided.
+  ///
+  /// It is measured in UTF-16 code units and the client capability
+  /// `columnsStartAt1` determines whether it is 0- or 1-based.
+  pub column: Option<i64>,
+  /// The contextual source in which the `line` is found. This must be provided
+  /// if `line` is provided.
+  pub source: Option<Source>,
   /// The context in which the evaluate request is used.
   /// Values:
   /// 'variables': evaluate is called from a variables view context.
@@ -789,6 +833,10 @@ pub enum Command {
   ///
   /// Specification: [LoadedSources request](https://microsoft.github.io/debug-adapter-protocol/specification#Requests_LoadedSources)
   LoadedSources,
+  /// Looks up information about a location reference previously returned by the debug adapter.
+  ///
+  /// Specification: [Locations request](https://microsoft.github.io/debug-adapter-protocol/specification#Requests_Locations)
+  Locations(LocationsArguments),
   /// Modules can be retrieved from the debug adapter with this request which can either return
   /// all modules or a range of modules to support paging.
   /// Clients should only call this request if the corresponding capability

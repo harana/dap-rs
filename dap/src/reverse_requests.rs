@@ -5,7 +5,9 @@ use serde::Serialize;
 #[cfg(feature = "client")]
 use serde::Deserialize;
 
-use crate::types::{RunInTerminalRequestArgumentsKind, StartDebuggingRequestKind};
+use crate::types::{
+  RunInTerminalRequestArgumentsKind, StartDebuggingOutputPresentation, StartDebuggingRequestKind,
+};
 
 #[cfg_attr(feature = "client", derive(Deserialize))]
 #[derive(Serialize, Debug, Default, Clone)]
@@ -42,6 +44,11 @@ pub struct StartDebuggingRequestArguments {
   /// adapter and they must not contain any client-specific properties (e.g.
   /// `type`) or client-specific features (e.g. substitutable 'variables').
   pub configuration: HashMap<String, serde_json::Value>,
+  /// Hints whether output of the child sessions should be presented separately
+  /// or merged with that of the parent session's.
+  /// Values: 'separate', 'mergeWithParent'
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub output_presentation: Option<StartDebuggingOutputPresentation>,
   /// Indicates whether the new debug session should be started with a `launch`
   /// or `attach` request.
   /// Values: 'launch', 'attach'

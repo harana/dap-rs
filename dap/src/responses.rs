@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::types::{
   Breakpoint, BreakpointLocation, Capabilities, CompletionItem, DataBreakpointAccessType,
   DisassembledInstruction, ExceptionBreakMode, ExceptionDetails, GotoTarget, Message, Module,
-  Scope, Source, StackFrame, Thread, Variable, VariablePresentationHint,
+  Scope, Source, StackFrame, StepInTarget, Thread, Variable, VariablePresentationHint,
 };
 
 /// Represents a response message that is either a cancellation or a short error string.
@@ -115,18 +115,21 @@ pub struct EvaluateResponse {
   /// The value should be less than or equal to 2147483647 (2^31-1).
   /// See [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
   /// in the Overview section of the specification for details.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub variables_reference: i64,
   /// The i64 of named child variables.
   /// The client can use this information to present the variables in a paged
   /// UI and fetch them in chunks.
   /// The value should be less than or equal to 2147483647 (2^31-1).
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub named_variables: Option<i64>,
   /// The i64 of indexed child variables.
   /// The client can use this information to present the variables in a paged
   /// UI and fetch them in chunks.
   /// The value should be less than or equal to 2147483647 (2^31-1).
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub indexed_variables: Option<i64>,
   /// A memory reference to a location appropriate for this result.
   /// For pointer type eval results, this is generally a reference to the
@@ -135,6 +138,61 @@ pub struct EvaluateResponse {
   /// capability `supportsMemoryReferences` is true.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub memory_reference: Option<String>,
+  /// A reference that allows the client to request the location where the
+  /// returned value is declared. For example, if a function pointer is
+  /// returned, the adapter may be able to look up the function's location.
+  /// This should be present only if the adapter is likely to be able to resolve
+  /// the location.
+  ///
+  /// This reference shares the same lifetime as the `variablesReference`. See
+  /// [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
+  /// in the Overview section of the specification for details.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub value_location_reference: Option<i64>,
+}
+
+/// Response to a `locations` request.
+#[derive(Serialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "client", derive(Deserialize))]
+#[cfg_attr(feature = "integration_testing", derive(Dummy))]
+pub struct LocationsResponse {
+  /// The source containing the location; either `source.path` or
+  /// `source.sourceReference` must be specified.
+  pub source: Source,
+  /// The line number of the location. The client capability `linesStartAt1`
+  /// determines whether it is 0- or 1-based.
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub line: i64,
+  /// Position of the location within the `line`. It is measured in UTF-16 code
+  /// units and the client capability `columnsStartAt1` determines whether it is
+  /// 0- or 1-based. If no column is given, the first position in the start line
+  /// is assumed.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub column: Option<i64>,
+  /// End line of the location, present if the location refers to a range. The
+  /// client capability `linesStartAt1` determines whether it is 0- or 1-based.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub end_line: Option<i64>,
+  /// End position of the location within `endLine`, present if the location
+  /// refers to a range. It is measured in UTF-16 code units and the client
+  /// capability `columnsStartAt1` determines whether it is 0- or 1-based.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub end_column: Option<i64>,
+}
+
+/// Response to a `stepInTargets` request.
+#[derive(Serialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "client", derive(Deserialize))]
+#[cfg_attr(feature = "integration_testing", derive(Dummy))]
+pub struct StepInTargetsResponse {
+  /// The possible step-in targets of the specified source location.
+  pub targets: Vec<StepInTarget>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -181,6 +239,7 @@ pub struct ModulesResponse {
   pub modules: Vec<Module>,
   /// The total i64 of modules available.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub total_modules: Option<i64>,
 }
 
@@ -198,6 +257,7 @@ pub struct ReadMemoryResponse {
   /// This can be used to determine the i64 of bytes that should be skipped
   /// before a subsequent `readMemory` request succeeds.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub unreadable_bytes: Option<i64>,
   /// The bytes read from memory, encoded using base64.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -289,19 +349,40 @@ pub struct SetVariableResponse {
   /// See [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
   /// in the Overview section of the specification for details.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub variables_reference: Option<i64>,
   /// The number of named child variables.
   /// The client can use this information to present the variables in a paged
   /// UI and fetch them in chunks.
   /// The value should be less than or equal to 2147483647 (2^31-1).
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub named_variables: Option<i32>,
   /// The number of indexed child variables.
   /// The client can use this information to present the variables in a paged
   /// UI and fetch them in chunks.
   /// The value should be less than or equal to 2147483647 (2^31-1).
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub indexed_variables: Option<i32>,
+  /// A memory reference to a location appropriate for this result.
+  /// For pointer type eval results, this is generally a reference to the
+  /// memory address contained in the pointer.
+  /// This attribute may be returned by a debug adapter if corresponding
+  /// capability `supportsMemoryReferences` is true.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub memory_reference: Option<String>,
+  /// A reference that allows the client to request the location where the new
+  /// value is declared. For example, if the new value is function pointer, the
+  /// adapter may be able to look up the function's location. This should be
+  /// present only if the adapter is likely to be able to resolve the location.
+  ///
+  /// This reference shares the same lifetime as the `variablesReference`. See
+  /// [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
+  /// in the Overview section of the specification for details.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub value_location_reference: Option<i64>,
 }
 
 #[derive(Serialize, Debug, Default, Clone)]
@@ -339,19 +420,40 @@ pub struct SetExpressionResponse {
   /// See [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
   /// in the Overview section of the specification for details.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub variables_reference: Option<i64>,
   /// The number of named child variables.
   /// The client can use this information to present the variables in a paged
   /// UI and fetch them in chunks.
   /// The value should be less than or equal to 2147483647 (2^31-1).
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub named_variables: Option<i32>,
   /// The number of indexed child variables.
   /// The client can use this information to present the variables in a paged
   /// UI and fetch them in chunks.
   /// The value should be less than or equal to 2147483647 (2^31-1).
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub indexed_variables: Option<i32>,
+  /// A memory reference to a location appropriate for this result.
+  /// For pointer type eval results, this is generally a reference to the
+  /// memory address contained in the pointer.
+  /// This attribute may be returned by a debug adapter if corresponding
+  /// capability `supportsMemoryReferences` is true.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub memory_reference: Option<String>,
+  /// A reference that allows the client to request the location where the new
+  /// value is declared. For example, if the new value is function pointer, the
+  /// adapter may be able to look up the function's location. This should be
+  /// present only if the adapter is likely to be able to resolve the location.
+  ///
+  /// This reference shares the same lifetime as the `variablesReference`. See
+  /// [Lifetime of Object References](https://microsoft.github.io/debug-adapter-protocol/overview#lifetime-of-objects-references)
+  /// in the Overview section of the specification for details.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
+  pub value_location_reference: Option<i64>,
 }
 
 #[derive(Serialize, Debug, Default, Clone)]
@@ -370,6 +472,7 @@ pub struct StackTraceResponse {
   /// increasing `totalFrames` values for subsequent requests can be used to
   /// enforce paging in the client.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub total_frames: Option<i64>,
 }
 
@@ -400,10 +503,12 @@ pub struct WriteMemoryResponse {
   /// the offset of the first byte of data successfully written. Can be
   /// negative.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub offset: Option<i64>,
   /// Property that should be returned when `allowPartial` is true to indicate
   /// the i64 of bytes starting from address that were successfully written.
   #[serde(skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub bytes_written: Option<i64>,
 }
 
@@ -483,6 +588,10 @@ pub enum ResponseBody {
   ///
   /// Specification: [LoadedSources request](https://microsoft.github.io/debug-adapter-protocol/specification#Requests_LoadedSources)
   LoadedSources(LoadedSourcesResponse),
+  /// Response to `locations` request.
+  ///
+  /// Specification: [Locations request](https://microsoft.github.io/debug-adapter-protocol/specification#Requests_Locations)
+  Locations(LocationsResponse),
   /// Response to `modules` request.
   ///
   /// Specification: [Modules request](https://microsoft.github.io/debug-adapter-protocol/specification#Requests_Modules)
@@ -594,6 +703,10 @@ pub enum ResponseBody {
   ///
   /// Specification: [StepIn request](https://microsoft.github.io/debug-adapter-protocol/specification#Requests_StepIn)
   StepIn,
+  /// Response to `stepInTargets` request.
+  ///
+  /// Specification: [StepInTargets request](https://microsoft.github.io/debug-adapter-protocol/specification#Requests_StepInTargets)
+  StepInTargets(StepInTargetsResponse),
   /// Response to `stepOut` request. This is just an acknowledgement, so no body field is required.
   ///
   /// Specification: [StepOut request](https://microsoft.github.io/debug-adapter-protocol/specification#Requests_StepOut)
@@ -642,6 +755,7 @@ pub enum ResponseBody {
 pub struct Response {
   /// Sequence number of the corresponding request.
   #[serde(rename = "request_seq")]
+  #[cfg_attr(feature = "integration_testing", dummy(faker = "0..1000"))]
   pub request_seq: i64,
   /// Outcome of the request.
   /// If true, the request was successful and the `body` attribute may contain
