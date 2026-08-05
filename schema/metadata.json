@@ -1,0 +1,6 @@
+{
+  "comment": "Provenance of schema/debugAdapterProtocol.json. Update this together with the schema, then run `cargo xtask codegen`.",
+  "source": "https://raw.githubusercontent.com/microsoft/debug-adapter-protocol/gh-pages/debugAdapterProtocol.json",
+  "version": { "major": 1, "minor": 71, "patch": null },
+  "commit": "b584b597ab1bb43a28817a2b7582808f92d3b6e8"
+}

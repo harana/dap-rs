@@ -1,0 +1,76 @@
+/// A request from the client.
+///
+/// Note that unlike the specification, this implementation does not define a ProtocolMessage
+/// base interface. Instead, the only common part (the sequence number) is repeated in the
+/// struct.
+///
+/// Specification: [Request](https://microsoft.github.io/debug-adapter-protocol/specification#Base_Protocol_Request)
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Request {
+  /// Sequence number of the message (also known as message ID). The `seq` for the first
+  /// message sent by a client or debug adapter is 1, and for each subsequent message is 1
+  /// greater than the previous message sent by that actor. `seq` can be used to order
+  /// requests, responses, and events, and to associate requests with their corresponding
+  /// responses. For protocol messages of type `request` the sequence number can be used to
+  /// cancel the request.
+  pub seq: i64,
+  /// The command to execute, along with its arguments when it has any.
+  #[serde(flatten)]
+  pub command: Command,
+}
+
+impl Request {
+  /// Create a successful response for this request. The sequence number is copied from the
+  /// request and `message` will be `None` (the response is neither cancelled nor an error).
+  pub fn success(self, body: ResponseBody) -> Response {
+    Response {
+      request_seq: self.seq,
+      success: true,
+      message: None,
+      body: Some(body),
+      error: None,
+    }
+  }
+
+  /// Create an error response for this request. The sequence number is copied from the
+  /// request.
+  pub fn error(self, error: &str) -> Response {
+    Response {
+      request_seq: self.seq,
+      success: false,
+      message: Some(ResponseMessage::Error(error.to_string())),
+      body: None,
+      error: None,
+    }
+  }
+
+  /// Create a cancellation response for this request. The sequence number is copied from the
+  /// request, `message` will be [`ResponseMessage::Cancelled`], `success` will be false, and
+  /// `body` will be `None`.
+  pub fn cancellation(self) -> Response {
+    Response {
+      request_seq: self.seq,
+      success: false,
+      message: Some(ResponseMessage::Cancelled),
+      body: None,
+      error: None,
+    }
+  }
+
+  /// Create an acknowledgement response. This is a shorthand for responding to requests whose
+  /// response does not carry a body. Requests that do require a body return
+  /// [`ServerError::ResponseConstructError`].
+  pub fn ack(self) -> Result<Response, ServerError> {
+    match ResponseBody::acknowledgement(&self.command) {
+      Some(body) => Ok(Response {
+        request_seq: self.seq,
+        success: true,
+        message: None,
+        body: Some(body),
+        error: None,
+      }),
+      None => Err(ServerError::ResponseConstructError),
+    }
+  }
+}

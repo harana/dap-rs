@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::sync::{Arc, Mutex};
@@ -5,12 +6,12 @@ use std::sync::{Arc, Mutex};
 use serde_json;
 
 use crate::{
-  base_message::{BaseMessage, Sendable},
+  base_message::{BaseMessage, Received, Sendable},
   errors::{DeserializationError, ServerError},
   events::Event,
   requests::Request,
   responses::Response,
-  reverse_requests::ReverseRequest,
+  reverse_requests::{ReverseRequest, ReverseResponse},
 };
 
 #[derive(Debug)]
@@ -27,6 +28,10 @@ enum ServerState {
 /// requests from it, as well as constructing and serializing outgoing messages.
 pub struct Server<R: Read, W: Write> {
   input_buffer: BufReader<R>,
+
+  /// Answers to reverse requests that arrived while [`Server::poll_request`] was waiting
+  /// for the next request. Drain them with [`Server::next_reverse_response`].
+  reverse_responses: VecDeque<ReverseResponse>,
 
   /// A sharable `ServerOutput` object for sending messages and events from
   /// other threads.
@@ -54,15 +59,41 @@ impl<R: Read, W: Write> Server<R, W> {
 
     Self {
       input_buffer: input,
+      reverse_responses: VecDeque::new(),
       output: server_output,
     }
   }
 
-  /// Wait for a request from the development tool
+  /// Wait for a request from the development tool.
+  ///
+  /// Answers to reverse requests that arrive in the meantime are buffered and can be
+  /// retrieved with [`Server::next_reverse_response`]. Use [`Server::poll`] instead to
+  /// receive both kinds of message in the order they arrive.
+  pub fn poll_request(&mut self) -> Result<Option<Request>, ServerError> {
+    loop {
+      match self.poll()? {
+        Some(Received::Request(request)) => return Ok(Some(request)),
+        Some(Received::Response(response)) => self.reverse_responses.push_back(response),
+        None => return Ok(None),
+      }
+    }
+  }
+
+  /// Take the next buffered answer to a reverse request, if there is one.
+  ///
+  /// Correlate it with the request that caused it through `ReverseResponse::request_seq`,
+  /// which matches the `seq` of the [`ReverseRequest`] that was sent.
+  pub fn next_reverse_response(&mut self) -> Option<ReverseResponse> {
+    self.reverse_responses.pop_front()
+  }
+
+  /// Wait for the next message from the development tool.
   ///
   /// This will start reading the `input` buffer that is passed to it and will try to interpret
-  /// the incoming bytes according to the DAP protocol.
-  pub fn poll_request(&mut self) -> Result<Option<Request>, ServerError> {
+  /// the incoming bytes according to the DAP protocol. The message is either a request, or the
+  /// client's answer to a reverse request this adapter sent earlier. `Ok(None)` means the
+  /// input stream ended.
+  pub fn poll(&mut self) -> Result<Option<Received>, ServerError> {
     let mut state = ServerState::Header;
     let mut buffer = String::new();
     let mut content_length: usize = 0;
@@ -107,9 +138,9 @@ impl<R: Read, W: Write> Server<R, W> {
 
               let content = std::str::from_utf8(content.as_slice())
                 .map_err(|e| ServerError::ParseError(DeserializationError::DecodingError(e)))?;
-              let request: Request = serde_json::from_str(content)
+              let message: Received = serde_json::from_str(content)
                 .map_err(|e| ServerError::ParseError(DeserializationError::SerdeError(e)))?;
-              return Ok(Some(request));
+              return Ok(Some(message));
             }
           }
         }
@@ -179,22 +210,35 @@ mod tests {
 
   use std::io::Cursor;
 
-  use serde_json::Value;
-
   use super::*;
-  use crate::requests::{AttachOrLaunchArguments, Command, RestartArguments};
+  use crate::requests::{Command, LaunchOrAttachRequestArguments, RestartArguments};
+  use crate::reverse_requests::ReverseResponseBody;
 
-  fn simulate_poll_request(input: &str) -> Request {
-    let mut server_in = Cursor::new(input.as_bytes().to_vec());
-    let server_out = Vec::new();
-    let mut server = Server::new(BufReader::new(&mut server_in), BufWriter::new(server_out));
+  /// Wraps message bodies in the protocol's `Content-Length` framing.
+  fn framed(messages: &[&str]) -> String {
+    messages
+      .iter()
+      .map(|body| format!("Content-Length: {}\r\n\r\n{body}", body.len()))
+      .collect()
+  }
 
-    server.poll_request().unwrap().unwrap()
+  fn server_over(input: String) -> Server<Cursor<Vec<u8>>, Vec<u8>> {
+    Server::new(
+      BufReader::new(Cursor::new(input.into_bytes())),
+      BufWriter::new(Vec::new()),
+    )
+  }
+
+  fn simulate_poll_request(body: &str) -> Request {
+    server_over(framed(&[body]))
+      .poll_request()
+      .unwrap()
+      .unwrap()
   }
 
   #[test]
   fn test_server_init_request() {
-    let req = simulate_poll_request("Content-Length: 155\r\n\r\n{\"seq\": 152,\"type\": \"request\",\"command\": \"initialize\",\"arguments\": {\"adapterID\": \"0001e357-72c7-4f03-ae8f-c5b54bd8dabf\", \"clientName\": \"Some Cool Editor\"}}");
+    let req = simulate_poll_request("{\"seq\": 152,\"type\": \"request\",\"command\": \"initialize\",\"arguments\": {\"adapterID\": \"0001e357-72c7-4f03-ae8f-c5b54bd8dabf\", \"clientName\": \"Some Cool Editor\"}}");
 
     assert_eq!(req.seq, 152);
     assert!(matches!(req.command, Command::Initialize { .. }));
@@ -202,41 +246,38 @@ mod tests {
 
   #[test]
   fn test_server_restart_request() {
-    let req = simulate_poll_request("Content-Length: 67\r\n\r\n{\"seq\": 152,\"type\": \"request\",\"command\": \"restart\",\"arguments\": {}}");
-
-    assert!(matches!(
-      req.command,
-      Command::Restart {
-        0: RestartArguments { arguments: None }
-      }
-    ));
+    // The `restart` request may arrive without arguments at all.
+    let req =
+      simulate_poll_request("{\"seq\": 152,\"type\": \"request\",\"command\": \"restart\"}");
+    assert!(matches!(req.command, Command::Restart(None)));
 
     // Restarting a launch request
-    let req = simulate_poll_request("Content-Length: 96\r\n\r\n{\"seq\": 152,\"type\": \"request\",\"command\": \"restart\",\"arguments\": {\"arguments\": {\"noDebug\":true}}}");
+    let req = simulate_poll_request("{\"seq\": 152,\"type\": \"request\",\"command\": \"restart\",\"arguments\": {\"arguments\": {\"noDebug\":true}}}");
     assert!(matches!(
       req.command,
-      Command::Restart {
-        0: RestartArguments {
-          arguments: Some(AttachOrLaunchArguments {
-            no_debug: Some(_),
-            ..
-          })
-        }
-      }
+      Command::Restart(Some(RestartArguments {
+        arguments: Some(LaunchOrAttachRequestArguments::Launch(_))
+      }))
     ));
+  }
 
-    // Restarting a launch or attach request
-    let req = simulate_poll_request("Content-Length: 98\r\n\r\n{\"seq\": 152,\"type\": \"request\",\"command\": \"restart\",\"arguments\": {\"arguments\": {\"__restart\":true}}}");
+  #[test]
+  fn test_server_reverse_response() {
+    // An answer to a reverse request does not end the wait for the next request.
+    let mut server = server_over(framed(&[
+      "{\"seq\": 3,\"type\": \"response\",\"request_seq\": 2,\"success\": true,\"command\": \"runInTerminal\",\"body\": {\"processId\": 7}}",
+      "{\"seq\": 4,\"type\": \"request\",\"command\": \"threads\"}",
+    ]));
+
+    let req = server.poll_request().unwrap().unwrap();
+    assert!(matches!(req.command, Command::Threads));
+
+    let response = server.next_reverse_response().unwrap();
+    assert_eq!(response.request_seq, 2);
     assert!(matches!(
-      req.command,
-      Command::Restart {
-        0: RestartArguments {
-          arguments: Some(AttachOrLaunchArguments {
-            restart_data: Some(Value::Bool(true)),
-            ..
-          })
-        }
-      }
+      response.body,
+      Some(ReverseResponseBody::RunInTerminal(_))
     ));
+    assert!(server.next_reverse_response().is_none());
   }
 }

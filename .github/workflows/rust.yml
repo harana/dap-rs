@@ -25,6 +25,9 @@ jobs:
     - name: Format check
       run: cargo fmt -- --check
 
+    - name: Generated code is up to date
+      run: cargo run -p xtask -- codegen --check
+
     - name: Build
       run: cargo build --verbose
 

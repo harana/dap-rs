@@ -1,0 +1,33 @@
+/// A debug adapter initiated request.
+///
+/// The specification treats reverse requests identically to all other requests (even though
+/// there is a separate section for them). In Rust it is beneficial to separate them, because
+/// the client and the adapter answer different halves of the protocol.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReverseRequest {
+  /// Sequence number of the message. Use it to correlate the client's [`ReverseResponse`]
+  /// with the request that caused it.
+  pub seq: i64,
+  /// The command to execute, along with its arguments when it has any.
+  #[serde(flatten)]
+  pub command: ReverseCommand,
+}
+
+/// The client's answer to a [`ReverseRequest`].
+#[derive(Serialize, Deserialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReverseResponse {
+  /// Sequence number of the [`ReverseRequest`] this answers.
+  #[serde(rename = "request_seq")]
+  pub request_seq: i64,
+  /// Outcome of the reverse request. If false, `message` describes what went wrong and `body`
+  /// is usually absent.
+  pub success: bool,
+  /// The raw error in short form, when `success` is false.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub message: Option<String>,
+  /// The result of the reverse request, when the command produces one.
+  #[serde(flatten, skip_serializing_if = "Option::is_none")]
+  pub body: Option<ReverseResponseBody>,
+}

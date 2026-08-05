@@ -1,5 +1,7 @@
 use std::fmt::{Display, Formatter};
 
+use crate::spec_version::SPEC_VERSION;
+
 /// A struct representing a version of the DAP specification.
 /// This version corresponds to the [changelog](https://microsoft.github.io/debug-adapter-protocol/changelog)
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -15,7 +17,7 @@ pub struct Version {
   /// Please note that historically, versions (as of 1.71.x) are not tagged in the DAP repo.
   /// Until that changes, we are using the commit that updates the JSON-schema in the gh-pages
   /// branch.
-  pub git_commit: String,
+  pub git_commit: &'static str,
 }
 
 impl Display for Version {
@@ -33,12 +35,7 @@ impl Display for Version {
 /// versions (as of 1.71.x) are not tagged in the DAP repo. Until that changes, we are
 /// using the commit that *adds the corresponding JSON-schema in the **gh-pages** branch*.
 pub fn get_spec_version() -> Version {
-  Version {
-    major: 1,
-    minor: 71,
-    patch: None,
-    git_commit: "b584b597ab1bb43a28817a2b7582808f92d3b6e8".to_string(),
-  }
+  SPEC_VERSION
 }
 
 #[cfg(test)]
@@ -51,7 +48,7 @@ mod test {
       major: 1,
       minor: 71,
       patch: None,
-      git_commit: "b584b597ab1bb43a28817a2b7582808f92d3b6e8".to_string(),
+      git_commit: "b584b597ab1bb43a28817a2b7582808f92d3b6e8",
     };
     assert_eq!(version.to_string(), "1.71.x");
 
@@ -59,7 +56,7 @@ mod test {
       major: 1,
       minor: 71,
       patch: Some(1),
-      git_commit: "b584b597ab1bb43a28817a2b7582808f92d3b6e8".to_string(),
+      git_commit: "b584b597ab1bb43a28817a2b7582808f92d3b6e8",
     };
     assert_eq!(version.to_string(), "1.71.1");
   }
