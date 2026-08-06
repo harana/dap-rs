@@ -163,14 +163,19 @@ Install it from your package manager, e.g.:
 ```sh
 # Debian/Ubuntu (the binary is versioned, e.g. lldb-dap-18)
 sudo apt install lldb-18
-# macOS
+# macOS: already included in the Xcode Command Line Tools (`xcode-select --install`),
+# or from Homebrew's LLVM
 brew install llvm
 # or via your distro's plain `lldb` package, which often includes lldb-dap
 ```
 
 The example looks for `lldb-dap` on `PATH`; set `LLDB_DAP=lldb-dap-18` (or wherever your
-binary lives) if it is named differently. On macOS the one shipped with the Command Line
-Tools lives at `/Library/Developer/CommandLineTools/usr/bin/lldb-dap`.
+binary lives) if it is named differently. On macOS the binary ships with the Command Line
+Tools but is not on `PATH`, so ask `xcrun` where it is:
+
+```sh
+export LLDB_DAP=$(xcrun -f lldb-dap)
+```
 
 One quirk of `lldb-dap` 21 (including the Apple build) is worth knowing: `pathFormat` is
 optional in the specification, but its `initialize` handler treats it as mandatory and
