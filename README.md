@@ -45,7 +45,7 @@ through its `request_seq`, which matches the `seq` of the `ReverseRequest` that 
 This crate is in a fairly early stage and breakages will be frequent. Any version before
 1.0 might be a breaking version.
 
-## Minimal example
+## Minimal example: implementing an adapter
 
 To get started, create a binary project and add `dap` to your Cargo.toml:
 
@@ -108,6 +108,227 @@ fn main() -> DynResult<()> {
   Ok(())
 }
 ```
+
+## A full end-to-end example: debugging a Rust program through `lldb-dap`
+
+The example above implements the *adapter* side of the protocol. Because every generated
+type serializes in both directions, the crate works equally well on the *client* side —
+the role an editor normally plays. That makes it possible to show a complete, working
+debug session with nothing but this crate and a real debugger:
+
+```text
+┌──────────────────────┐   DAP over stdio   ┌──────────┐   ptrace    ┌──────────┐
+│ lldb-dap-client      │ ◄────────────────► │ lldb-dap │ ◄─────────► │ debuggee │
+│ (dap-rs, client role)│                    │ (LLDB)   │             │ (Rust)   │
+└──────────────────────┘                    └──────────┘             └──────────┘
+```
+
+The client is checked in as [`dap/examples/lldb-dap-client.rs`](dap/examples/lldb-dap-client.rs).
+It spawns the adapter, negotiates capabilities, sets a source breakpoint, and then either
+**launches** a program or **attaches** to one that is already running. Every time the
+breakpoint is hit it prints the stack trace and resumes the debuggee; after three hits it
+disconnects (terminating a launched program, leaving an attached one running).
+
+### Choosing an adapter
+
+We standardise on [`lldb-dap`](https://github.com/llvm/llvm-project/tree/main/lldb/tools/lldb-dap),
+the DAP adapter maintained in-tree with LLDB. LLDB understands Rust debug info well, and
+`lldb-dap` ships with LLVM packages on every major platform, so it is the most dependable
+baseline for debugging Rust programs. The main alternative is
+[CodeLLDB](https://github.com/vadimcn/codelldb), which layers nicer Rust value rendering
+on top of LLDB — worth using inside VS Code, but it is distributed as an editor extension
+rather than a standalone binary, which makes `lldb-dap` the better target for examples
+and automation. (GDB 14+ also speaks DAP natively via `gdb -i dap`, if you are on a
+platform where GDB is the norm.)
+
+Install it from your package manager, e.g.:
+
+```sh
+# Debian/Ubuntu (the binary is versioned, e.g. lldb-dap-18)
+sudo apt install lldb-18
+# macOS
+brew install llvm
+# or via your distro's plain `lldb` package, which often includes lldb-dap
+```
+
+The example looks for `lldb-dap` on `PATH`; set `LLDB_DAP=lldb-dap-18` (or wherever your
+binary lives) if it is named differently.
+
+### The program we will debug
+
+Any Rust binary with debug info works. The only "modification" a program needs to be
+debuggable is debug info in the build — `cargo build` includes it by default in the `dev`
+profile, and *release* builds can opt in with:
+
+```toml
+[profile.release]
+debug = true
+```
+
+For a reproducible walkthrough, create a small program that we can both launch and attach
+to (`cargo new counter`):
+
+```rust
+use std::{thread, time::Duration};
+
+fn tick(count: u64) -> u64 {
+    let next = count + 1; // <-- we will set a breakpoint on this line (line 4)
+    println!("count is now {next}");
+    next
+}
+
+fn main() {
+    println!("counter started, pid {}", std::process::id());
+    let mut count = 0;
+    loop {
+        count = tick(count);
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+```
+
+Build it with `cargo build` (from the `counter` directory).
+
+### Scenario 1: launch a program under the debugger
+
+From a checkout of this repository:
+
+```sh
+cargo run --example lldb-dap-client -- \
+  launch path/to/counter/target/debug/counter path/to/counter/src/main.rs 4
+```
+
+The client starts the program via `lldb-dap`, and the breakpoint on line 4 is hit on
+every loop iteration:
+
+```text
+launching /home/you/counter/target/debug/counter
+breakpoint set at /home/you/counter/src/main.rs:4
+[debuggee] counter started, pid 8232
+
+stopped (reason: Breakpoint), stack trace:
+  #524288 counter::tick::h3f9c6d27b89c4173 (main.rs:4)
+  #524289 counter::main::h6442514c9c4d5a91 (main.rs:13)
+  ...
+[debuggee] count is now 1
+
+stopped (reason: Breakpoint), stack trace:
+  ...
+
+disconnecting
+```
+
+After the third hit the client disconnects with `terminateDebuggee: true` and the
+program is killed.
+
+### Scenario 2: attach to an already-running program
+
+Start the program normally, outside of any debugger:
+
+```sh
+path/to/counter/target/debug/counter
+# counter started, pid 8962
+# count is now 1
+# ...
+```
+
+Then attach to it by pid (on Linux this may require
+`sudo sysctl kernel.yama.ptrace_scope=0`, or running the client with the same privileges
+as the target):
+
+```sh
+cargo run --example lldb-dap-client -- attach 8962 path/to/counter/src/main.rs 4
+```
+
+The client stops the running process at the same breakpoint, prints stack traces, and
+after three hits disconnects with `terminateDebuggee: false` — the counter keeps running
+as if nothing happened.
+
+### How the session works
+
+The client walks through the canonical DAP sequence. Abridged from the example (the
+full source includes the message framing and buffering):
+
+```rust
+// 1. Negotiate capabilities.
+let seq = client.send(Command::Initialize(requests::InitializeRequestArguments {
+  adapter_id: "lldb-dap".to_string(),
+  lines_start_at1: Some(true),
+  columns_start_at1: Some(true),
+  ..Default::default()
+}))?;
+client.wait_for_response(seq)?;
+
+// 2. Launch the program — or attach with `Command::Attach` and `{ "pid": pid }`.
+//    Fields beyond the specification's own (`program`, `pid`, ...) are
+//    adapter-specific, which is what `additional_data` is for.
+let launch = client.send(Command::Launch(requests::LaunchRequestArguments {
+  additional_data: Some(json!({ "program": program })),
+  ..Default::default()
+}))?;
+
+// 3. Wait for the `initialized` event, then configure breakpoints. The adapter
+//    answers `launch`/`attach` only after `configurationDone`.
+loop {
+  match client.next_event()? {
+    Event::Initialized => break,
+    event => log_event(event),
+  }
+}
+let seq = client.send(Command::SetBreakpoints(requests::SetBreakpointsArguments {
+  source: types::Source { path: Some(source), ..Default::default() },
+  breakpoints: Some(vec![types::SourceBreakpoint { line, ..Default::default() }]),
+  ..Default::default()
+}))?;
+client.wait_for_response(seq)?;
+let seq = client.send(Command::ConfigurationDone(None))?;
+client.wait_for_response(seq)?;
+client.wait_for_response(launch)?;
+
+// 4. The debuggee is now running. On every `stopped` event, inspect and resume.
+let stopped = loop {
+  match client.next_event()? {
+    Event::Stopped(body) => break body,
+    event => log_event(event),
+  }
+};
+let thread_id = stopped.thread_id.unwrap_or(1);
+let seq = client.send(Command::StackTrace(requests::StackTraceArguments {
+  thread_id,
+  levels: Some(5),
+  ..Default::default()
+}))?;
+if let Some(ResponseBody::StackTrace(trace)) = client.wait_for_response(seq)?.body {
+  for frame in &trace.stack_frames {
+    println!("  #{:<2} {} ({})", frame.id, frame.name, frame.line);
+  }
+}
+let seq = client.send(Command::Continue(requests::ContinueArguments {
+  thread_id,
+  ..Default::default()
+}))?;
+client.wait_for_response(seq)?;
+
+// 5. Disconnect: kill a launched debuggee, leave an attached one running.
+let seq = client.send(Command::Disconnect(Some(requests::DisconnectArguments {
+  terminate_debuggee: Some(mode == "launch"),
+  ..Default::default()
+})))?;
+client.wait_for_response(seq)?;
+```
+
+Two details are worth calling out when talking to real adapters:
+
+- **Responses arrive out of order.** `lldb-dap` answers the `launch`/`attach` request
+  only after `configurationDone`, and events (`output`, `process`, `stopped`) interleave
+  with responses. The example buffers both and matches responses to requests via
+  `request_seq` — don't assume the next message is the answer to your last request.
+- **Launch/attach arguments are adapter-specific.** The DAP specification deliberately
+  leaves them open; `LaunchRequestArguments`/`AttachRequestArguments` expose the
+  adapter-specific part through the flattened `additional_data` field. For `lldb-dap`
+  that is `{"program": "..."}` to launch and `{"pid": ...}` to attach (see [its
+  documentation](https://github.com/llvm/llvm-project/tree/main/lldb/tools/lldb-dap#configurations)
+  for the full list, including `args`, `env`, `cwd` and `stopOnEntry`).
 
 ## License
 
