@@ -127,7 +127,15 @@ impl Client {
       {
         let response = self.responses.remove(index);
         if !response.success {
-          return Err(format!("request {request_seq} failed: {response:?}").into());
+          // A failed request carries its reason in `error` (the specification's
+          // `body.error`) and/or in the short `message`.
+          let command = response.command.as_deref().unwrap_or("request");
+          let reason = match (&response.error, &response.message) {
+            (Some(error), _) => error.format.clone(),
+            (None, Some(message)) => format!("{message:?}"),
+            (None, None) => "no reason given".to_string(),
+          };
+          return Err(format!("{command} (seq {request_seq}) failed: {reason}").into());
         }
         return Ok(response);
       }

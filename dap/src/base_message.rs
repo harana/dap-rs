@@ -87,6 +87,77 @@ mod tests {
   }
 
   #[test]
+  fn test_response_deserialize() {
+    let message: BaseMessage = serde_json::from_str(
+      r#"{"seq": 1, "type": "response", "request_seq": 1, "success": true,
+          "command": "initialize", "body": {"supportsConfigurationDoneRequest": true}}"#,
+    )
+    .unwrap();
+    match message.message {
+      Sendable::Response(response) => {
+        assert!(response.success);
+        match response.body {
+          Some(crate::responses::ResponseBody::Initialize(capabilities)) => {
+            assert_eq!(capabilities.supports_configuration_done_request, Some(true))
+          }
+          other => panic!("unexpected body: {other:?}"),
+        }
+      }
+      other => panic!("unexpected message: {other:?}"),
+    }
+  }
+
+  #[test]
+  fn test_error_response_deserialize() {
+    // A failed request has no typed body: the specification puts the structured error there
+    // instead, and it must not be mistaken for the response of the command.
+    let message: BaseMessage = serde_json::from_str(
+      r#"{"seq": 1, "type": "response", "request_seq": 1, "success": false,
+          "command": "initialize", "message": "unsupported",
+          "body": {"error": {"id": 3, "format": "adapter does not support {what}",
+                             "variables": {"what": "this"}}}}"#,
+    )
+    .unwrap();
+    match message.message {
+      Sendable::Response(response) => {
+        assert!(!response.success);
+        assert!(response.body.is_none());
+        assert_eq!(response.command.as_deref(), Some("initialize"));
+        let error = response.error.expect("structured error");
+        assert_eq!(error.format, "adapter does not support {what}");
+        assert_eq!(error.id, 3);
+      }
+      other => panic!("unexpected message: {other:?}"),
+    }
+  }
+
+  #[test]
+  fn test_error_response_serialize() {
+    let request: Request =
+      serde_json::from_str(r#"{"seq": 4, "type": "request", "command": "threads"}"#).unwrap();
+    let message = BaseMessage {
+      seq: 7,
+      message: Sendable::Response(Response {
+        error: Some(crate::types::Message {
+          id: 1,
+          format: "no threads".to_string(),
+          ..Default::default()
+        }),
+        ..request.error("failed")
+      }),
+    };
+    let json = serde_json::to_value(&message).unwrap();
+
+    assert_eq!(json["type"], "response");
+    assert_eq!(json["request_seq"], 4);
+    assert_eq!(json["success"], false);
+    // The command is required on every response, including the ones without a body.
+    assert_eq!(json["command"], "threads");
+    assert_eq!(json["message"], "failed");
+    assert_eq!(json["body"]["error"]["format"], "no threads");
+  }
+
+  #[test]
   fn test_received_deserialize() {
     let request: Received =
       serde_json::from_str(r#"{"seq": 1, "type": "request", "command": "threads"}"#).unwrap();

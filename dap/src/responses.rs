@@ -864,31 +864,140 @@ pub enum ResponseMessage {
 /// Represents a response to the client.
 ///
 /// The command field (which is a string) is used as a tag in the `ResponseBody` enum, so users
-/// of this crate control it by selecting the appropriate enum variant for the body.
+/// of this crate control it by selecting the appropriate enum variant for the body. An error
+/// response carries no body, so it keeps the command it answers in the `command` field, which
+/// the constructors on [`Request`](crate::requests::Request) fill in.
 ///
 /// There is also no separate `ErrorResponse` struct: the structured error is the `error` field.
+/// On the wire it lives where the specification puts it, in `body.error`.
 ///
 /// Specification: [Response](https://microsoft.github.io/debug-adapter-protocol/specification#Base_Protocol_Response)
-#[derive(Serialize, Deserialize, Debug, Default, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Default, Clone)]
 #[cfg_attr(feature = "integration_testing", derive(Dummy))]
 pub struct Response {
   /// Sequence number of the corresponding request.
-  #[serde(rename = "request_seq")]
   pub request_seq: i64,
   /// Outcome of the request.
   /// If true, the request was successful and the `body` attribute may contain the result of
   /// the request.
   /// If the value is false, the attribute `message` contains the error in short form and the
-  /// `body` may contain additional information (see `ErrorResponse.body.error`).
+  /// `error` field carries the structured error.
   pub success: bool,
   /// Contains the raw error in short form if `success` is false.
-  #[serde(skip_serializing_if = "Option::is_none")]
   pub message: Option<ResponseMessage>,
   /// Contains the request result if `success` is true.
-  #[serde(flatten, skip_serializing_if = "Option::is_none")]
   pub body: Option<ResponseBody>,
-  /// A structured error message, sent when `success` is false.
-  #[serde(skip_serializing_if = "Option::is_none")]
+  /// The command this response answers. It is only used when there is no `body` to take it
+  /// from (that is, for error responses), and ignored otherwise.
+  pub command: Option<String>,
+  /// A structured error message, sent when `success` is false. It is serialized as (and
+  /// parsed from) the specification's `body.error`.
   pub error: Option<Message>,
+}
+
+/// The wire shape of a response: `body` stays untyped until `success` and `command` say how
+/// to interpret it.
+#[derive(Deserialize)]
+struct ResponseWire {
+  request_seq: i64,
+  success: bool,
+  #[serde(default)]
+  message: Option<ResponseMessage>,
+  #[serde(default)]
+  command: Option<String>,
+  #[serde(default)]
+  body: Option<serde_json::Value>,
+  /// Not part of the specification, but accepted so that responses written by older
+  /// versions of this crate still parse.
+  #[serde(default)]
+  error: Option<Message>,
+}
+
+/// The body of an error response.
+#[derive(Deserialize)]
+struct ErrorResponseBody {
+  #[serde(default)]
+  error: Option<Message>,
+}
+
+impl Serialize for Response {
+  fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::Error;
+
+    let mut map = serde_json::Map::new();
+    map.insert("request_seq".to_string(), self.request_seq.into());
+    map.insert("success".to_string(), self.success.into());
+    if let Some(message) = &self.message {
+      map.insert(
+        "message".to_string(),
+        serde_json::to_value(message).map_err(S::Error::custom)?,
+      );
+    }
+    // `ResponseBody` is adjacently tagged, so serializing it yields the `command` tag and the
+    // `body` content, both of which belong to the response object itself.
+    match &self.body {
+      Some(body) => match serde_json::to_value(body).map_err(S::Error::custom)? {
+        serde_json::Value::Object(fields) => map.extend(fields),
+        other => {
+          return Err(S::Error::custom(format!(
+            "unexpected response body: {other}"
+          )))
+        }
+      },
+      None => {
+        if let Some(command) = &self.command {
+          map.insert("command".to_string(), command.as_str().into());
+        }
+      }
+    }
+    if let Some(error) = &self.error {
+      let error = serde_json::to_value(error).map_err(S::Error::custom)?;
+      map.insert("body".to_string(), serde_json::json!({ "error": error }));
+    }
+    serde_json::Value::Object(map).serialize(serializer)
+  }
+}
+
+impl<'de> Deserialize<'de> for Response {
+  fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    use serde::de::Error;
+
+    let wire = ResponseWire::deserialize(deserializer)?;
+    // A failed request has no typed body: what the specification puts there is the error,
+    // and adapters are free to add anything else to it.
+    let (body, error) = if wire.success {
+      let body = match &wire.command {
+        Some(command) => {
+          let mut tagged = serde_json::Map::new();
+          tagged.insert("command".to_string(), command.as_str().into());
+          if let Some(body) = wire.body {
+            tagged.insert("body".to_string(), body);
+          }
+          Some(serde_json::from_value(serde_json::Value::Object(tagged)).map_err(D::Error::custom)?)
+        }
+        None => None,
+      };
+      (body, wire.error)
+    } else {
+      let error = match wire.error {
+        Some(error) => Some(error),
+        None => wire
+          .body
+          .map(serde_json::from_value::<ErrorResponseBody>)
+          .transpose()
+          .map_err(D::Error::custom)?
+          .and_then(|body| body.error),
+      };
+      (None, error)
+    };
+
+    Ok(Response {
+      request_seq: wire.request_seq,
+      success: wire.success,
+      message: wire.message,
+      body,
+      command: wire.command,
+      error,
+    })
+  }
 }

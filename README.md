@@ -40,6 +40,23 @@ A debug adapter can ask the client to do something with `Server::send_reverse_re
 it can be taken with `Server::next_reverse_response`. Correlate the answer with the request
 through its `request_seq`, which matches the `seq` of the `ReverseRequest` that was sent.
 
+## Error responses
+
+A response with `success: false` has no typed body: the specification puts a structured
+`Message` in `body.error` instead. `Response` mirrors that — `body` stays `None`, the
+structured error is parsed into `Response::error`, the short form into `Response::message`,
+and the command being answered into `Response::command` (which is also what makes the
+error responses produced by `Request::error`/`Request::cancellation` carry the required
+`command` field on the wire).
+
+```rust
+let response = client.wait_for_response(seq)?;
+if !response.success {
+  let reason = response.error.map(|error| error.format);
+  eprintln!("{:?} failed: {reason:?}", response.command);
+}
+```
+
 ## Stability
 
 This crate is in a fairly early stage and breakages will be frequent. Any version before
