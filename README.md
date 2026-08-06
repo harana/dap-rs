@@ -169,7 +169,13 @@ brew install llvm
 ```
 
 The example looks for `lldb-dap` on `PATH`; set `LLDB_DAP=lldb-dap-18` (or wherever your
-binary lives) if it is named differently.
+binary lives) if it is named differently. On macOS the one shipped with the Command Line
+Tools lives at `/Library/Developer/CommandLineTools/usr/bin/lldb-dap`.
+
+One quirk of `lldb-dap` 21 (including the Apple build) is worth knowing: `pathFormat` is
+optional in the specification, but its `initialize` handler treats it as mandatory and
+answers with `missing value at arguments.pathFormat` when it is absent
+([llvm/llvm-project#170171][4]). The example therefore always sends it.
 
 ### The program we will debug
 
@@ -358,3 +364,4 @@ Commercial support is available on a contract basis (contact me: szelei.t@gmail.
 [1]: https://microsoft.github.io/debug-adapter-protocol/
 [2]: https://microsoft.github.io/language-server-protocol/
 [3]: https://microsoft.github.io/debug-adapter-protocol/specification#Requests
+[4]: https://github.com/llvm/llvm-project/issues/170171
