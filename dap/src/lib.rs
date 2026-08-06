@@ -62,9 +62,9 @@
 //!   };
 //!   if let Command::Initialize(_) = req.command {
 //!     let rsp = req.success(
-//!       ResponseBody::Initialize(Some(types::Capabilities {
+//!       ResponseBody::Initialize(types::Capabilities {
 //!         ..Default::default()
-//!       })),
+//!       }),
 //!     );
 //!
 //!     // When you call respond, send_event etc. the message will be wrapped
@@ -105,6 +105,7 @@ pub mod requests;
 pub mod responses;
 pub mod reverse_requests;
 pub mod server;
+pub mod spec_version;
 pub mod types;
 pub mod utils;
 pub use utils::get_spec_version;

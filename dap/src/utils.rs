@@ -1,5 +1,7 @@
 use std::fmt::{Display, Formatter};
 
+use crate::spec_version::SPEC_VERSION;
+
 /// A struct representing a version of the DAP specification.
 /// This version corresponds to the [changelog](https://microsoft.github.io/debug-adapter-protocol/changelog)
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -12,10 +14,10 @@ pub struct Version {
   /// is represented as `None` here.
   pub patch: Option<i64>,
   /// The git commit in the DAP repo that corresponds to this version.
-  /// Please note that historically, versions (as of 1.62.x) are not tagged in the DAP repo.
+  /// Please note that historically, versions (as of 1.71.x) are not tagged in the DAP repo.
   /// Until that changes, we are using the commit that updates the JSON-schema in the gh-pages
   /// branch.
-  pub git_commit: String,
+  pub git_commit: &'static str,
 }
 
 impl Display for Version {
@@ -30,15 +32,10 @@ impl Display for Version {
 /// Returns the version of the DAP specification that this crate implements.
 ///
 /// Please note that historically, the DAP changelog hasn't been super accurate and the
-/// versions (as of 1.62.x) are not tagged in the DAP repo. Until that changes, we are
+/// versions (as of 1.71.x) are not tagged in the DAP repo. Until that changes, we are
 /// using the commit that *adds the corresponding JSON-schema in the **gh-pages** branch*.
 pub fn get_spec_version() -> Version {
-  Version {
-    major: 1,
-    minor: 62,
-    patch: None,
-    git_commit: "7f284b169ecd19602487eb4d290ae651d4398ce7".to_string(),
-  }
+  SPEC_VERSION
 }
 
 #[cfg(test)]
@@ -49,18 +46,18 @@ mod test {
   fn test_version_display() {
     let version = Version {
       major: 1,
-      minor: 62,
+      minor: 71,
       patch: None,
-      git_commit: "7f284b169ecd19602487eb4d290ae651d4398ce7".to_string(),
+      git_commit: "b584b597ab1bb43a28817a2b7582808f92d3b6e8",
     };
-    assert_eq!(version.to_string(), "1.62.x");
+    assert_eq!(version.to_string(), "1.71.x");
 
     let version = Version {
       major: 1,
-      minor: 62,
+      minor: 71,
       patch: Some(1),
-      git_commit: "7f284b169ecd19602487eb4d290ae651d4398ce7".to_string(),
+      git_commit: "b584b597ab1bb43a28817a2b7582808f92d3b6e8",
     };
-    assert_eq!(version.to_string(), "1.62.1");
+    assert_eq!(version.to_string(), "1.71.1");
   }
 }

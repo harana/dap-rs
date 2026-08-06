@@ -178,8 +178,7 @@ mod integration_tests {
   }
 
   pub fn get_schema(item: &str) -> Value {
-    let schema =
-      include_str!("../7f284b169ecd19602487eb4d290ae651d4398ce7_debugAdapterProtocol.json");
+    let schema = include_str!("../../schema/debugAdapterProtocol.json");
     let schema: Value = serde_json::from_str(schema).unwrap();
     let mut refs = HashSet::new();
 

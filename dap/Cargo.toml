@@ -24,4 +24,6 @@ rand = { version = "0.*", optional = true }
 
 [features]
 integration_testing = ["fake", "rand"]
+# Kept for compatibility: the generated types now implement both Serialize and Deserialize
+# unconditionally, so a client no longer needs to opt in to the other half of the protocol.
 client = []

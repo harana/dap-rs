@@ -14,6 +14,32 @@ implement an adapter that writes commands to the stdin of a gdb subprocess, then
 the output it receives (this is why it's called an "adapter" - it adapts the debugger to
 editors that know DAP).
 
+## Generated protocol types
+
+The protocol types (`types`, `requests`, `responses`, `events`, `reverse_requests` and
+`spec_version`) are generated from the published DAP JSON schema, which is vendored in
+`schema/debugAdapterProtocol.json` together with its provenance in `schema/metadata.json`.
+The generated files are checked in, so nothing is generated while building the crate.
+
+To move to a newer specification, drop in the new schema, update `schema/metadata.json`
+and re-run the generator:
+
+```sh
+cargo xtask codegen
+```
+
+CI runs `cargo xtask codegen --check`, which fails when the checked-in modules no longer
+match the schema. Everything else in `dap/src` (the server, base message and errors) is
+hand-written.
+
+## Reverse requests
+
+A debug adapter can ask the client to do something with `Server::send_reverse_request`
+(`runInTerminal`, `startDebugging`). The client's answer arrives as a `ReverseResponse`:
+`Server::poll` returns it as `Received::Response`, and `Server::poll_request` buffers it so
+it can be taken with `Server::next_reverse_response`. Correlate the answer with the request
+through its `request_seq`, which matches the `seq` of the `ReverseRequest` that was sent.
+
 ## Stability
 
 This crate is in a fairly early stage and breakages will be frequent. Any version before
@@ -66,9 +92,9 @@ fn main() -> DynResult<()> {
   };
   if let Command::Initialize(_) = req.command {
     let rsp = req.success(
-      ResponseBody::Initialize(Some(types::Capabilities {
+      ResponseBody::Initialize(types::Capabilities {
         ..Default::default()
-      })),
+      }),
     );
 
     // When you call respond, send_event etc. the message will be wrapped
