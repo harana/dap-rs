@@ -81,6 +81,7 @@ fn main() -> DynResult<()> {
               success: true,
               message: None,
               body: Some(ResponseBody::#ident #init_part),
+              command: None,
               error: None,
             };
             let instance = resp_to_value(&resp);
@@ -138,6 +139,7 @@ fn main() -> DynResult<()> {
               success: true,
               message: None,
               body: Some(ResponseBody::#ident #init_part),
+              command: None,
               error: None,
             };
             let instance = resp_to_value(&resp);

@@ -21,6 +21,17 @@ pub struct Request {
 }
 
 impl Request {
+  /// The name of this request's command, as it appears on the wire (e.g. `setBreakpoints`).
+  pub fn command_name(&self) -> Option<String> {
+    match serde_json::to_value(&self.command).ok()? {
+      serde_json::Value::Object(mut fields) => match fields.remove("command")? {
+        serde_json::Value::String(command) => Some(command),
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+
   /// Create a successful response for this request. The sequence number is copied from the
   /// request and `message` will be `None` (the response is neither cancelled nor an error).
   pub fn success(self, body: ResponseBody) -> Response {
@@ -29,31 +40,34 @@ impl Request {
       success: true,
       message: None,
       body: Some(body),
+      command: None,
       error: None,
     }
   }
 
-  /// Create an error response for this request. The sequence number is copied from the
-  /// request.
+  /// Create an error response for this request. The sequence number and the command are
+  /// copied from the request.
   pub fn error(self, error: &str) -> Response {
     Response {
       request_seq: self.seq,
       success: false,
       message: Some(ResponseMessage::Error(error.to_string())),
       body: None,
+      command: self.command_name(),
       error: None,
     }
   }
 
-  /// Create a cancellation response for this request. The sequence number is copied from the
-  /// request, `message` will be [`ResponseMessage::Cancelled`], `success` will be false, and
-  /// `body` will be `None`.
+  /// Create a cancellation response for this request. The sequence number and the command are
+  /// copied from the request, `message` will be [`ResponseMessage::Cancelled`], `success`
+  /// will be false, and `body` will be `None`.
   pub fn cancellation(self) -> Response {
     Response {
       request_seq: self.seq,
       success: false,
       message: Some(ResponseMessage::Cancelled),
       body: None,
+      command: self.command_name(),
       error: None,
     }
   }
@@ -68,6 +82,7 @@ impl Request {
         success: true,
         message: None,
         body: Some(body),
+        command: None,
         error: None,
       }),
       None => Err(ServerError::ResponseConstructError),

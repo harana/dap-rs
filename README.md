@@ -40,6 +40,23 @@ A debug adapter can ask the client to do something with `Server::send_reverse_re
 it can be taken with `Server::next_reverse_response`. Correlate the answer with the request
 through its `request_seq`, which matches the `seq` of the `ReverseRequest` that was sent.
 
+## Error responses
+
+A response with `success: false` has no typed body: the specification puts a structured
+`Message` in `body.error` instead. `Response` mirrors that — `body` stays `None`, the
+structured error is parsed into `Response::error`, the short form into `Response::message`,
+and the command being answered into `Response::command` (which is also what makes the
+error responses produced by `Request::error`/`Request::cancellation` carry the required
+`command` field on the wire).
+
+```rust
+let response = client.wait_for_response(seq)?;
+if !response.success {
+  let reason = response.error.map(|error| error.format);
+  eprintln!("{:?} failed: {reason:?}", response.command);
+}
+```
+
 ## Stability
 
 This crate is in a fairly early stage and breakages will be frequent. Any version before
@@ -152,7 +169,13 @@ brew install llvm
 ```
 
 The example looks for `lldb-dap` on `PATH`; set `LLDB_DAP=lldb-dap-18` (or wherever your
-binary lives) if it is named differently.
+binary lives) if it is named differently. On macOS the one shipped with the Command Line
+Tools lives at `/Library/Developer/CommandLineTools/usr/bin/lldb-dap`.
+
+One quirk of `lldb-dap` 21 (including the Apple build) is worth knowing: `pathFormat` is
+optional in the specification, but its `initialize` handler treats it as mandatory and
+answers with `missing value at arguments.pathFormat` when it is absent
+([llvm/llvm-project#170171][4]). The example therefore always sends it.
 
 ### The program we will debug
 
@@ -341,3 +364,4 @@ Commercial support is available on a contract basis (contact me: szelei.t@gmail.
 [1]: https://microsoft.github.io/debug-adapter-protocol/
 [2]: https://microsoft.github.io/language-server-protocol/
 [3]: https://microsoft.github.io/debug-adapter-protocol/specification#Requests
+[4]: https://github.com/llvm/llvm-project/issues/170171

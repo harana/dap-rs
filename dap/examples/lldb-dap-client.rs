@@ -76,10 +76,13 @@ impl Client {
       seq: self.seq,
       command,
     })?;
-    message
-      .as_object_mut()
-      .unwrap()
-      .insert("type".to_string(), json!("request"));
+    let fields = message.as_object_mut().unwrap();
+    fields.insert("type".to_string(), json!("request"));
+    // Commands whose arguments are optional serialize them as `null` when there are none;
+    // leaving the key out entirely is what adapters with a strict parser expect.
+    if fields.get("arguments") == Some(&serde_json::Value::Null) {
+      fields.remove("arguments");
+    }
     let payload = message.to_string();
     write!(
       self.stdin,
@@ -127,7 +130,15 @@ impl Client {
       {
         let response = self.responses.remove(index);
         if !response.success {
-          return Err(format!("request {request_seq} failed: {response:?}").into());
+          // A failed request carries its reason in `error` (the specification's
+          // `body.error`) and/or in the short `message`.
+          let command = response.command.as_deref().unwrap_or("request");
+          let reason = match (&response.error, &response.message) {
+            (Some(error), _) => error.format.clone(),
+            (None, Some(message)) => format!("{message:?}"),
+            (None, None) => "no reason given".to_string(),
+          };
+          return Err(format!("{command} (seq {request_seq}) failed: {reason}").into());
         }
         return Ok(response);
       }
@@ -174,6 +185,9 @@ fn main() -> DynResult<()> {
     client_name: Some("dap-rs example client".to_string()),
     lines_start_at1: Some(true),
     columns_start_at1: Some(true),
+    // Optional per the specification, but lldb-dap 21 rejects the request without it
+    // (llvm/llvm-project#170171).
+    path_format: Some(requests::InitializeRequestArgumentsPathFormat::Path),
     ..Default::default()
   }))?;
   client.wait_for_response(seq)?;
